@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <vector>
 #include <random>
+#include "Filters.h"
 
 namespace sawdeck
 {
@@ -33,7 +34,9 @@ struct Params
     float fineCents = 0.0f, sub = 0.0f;
 
     int   filterType = 0;          // 0 LP, 1 BP, 2 HP
-    bool  slope24 = false;
+    int   filterModel = 2;         // 0 Moog, 1 Sallen-Key, 2 State Variable, 3 Acid, 4 Scream (MultiFilter's engine)
+    int   slope = 1;               // 0 = 6 dB, 1 = 12 dB, 2 = 24 dB
+    float drive = 0.0f;            // dB, anti-aliased saturation before the filter
     float cutoff = 20000.0f, reso = 0.1f, envAmt = 0.0f, keyTrack = 0.0f;
     float fA = 0.005f, fD = 0.5f, fS = 0.5f, fR = 0.3f;
     float aA = 0.005f, aD = 0.4f, aS = 1.0f, aR = 0.35f;
@@ -42,6 +45,16 @@ struct Params
     float glide = 0.0f;
     int   polyphony = 8;
     float bendRange = 2.0f;
+
+    // noise oscillator (per voice, before the filter)
+    float noiseLevel = 0.0f;       // 0..1
+    int   noiseColour = 0;         // 0 white, 1 pink, 2 brown
+    bool  noiseMono = false;
+    float noiseWidth = 1.0f;       // 0..2
+
+    // LFO offsets (set by the processor every few samples)
+    float pitchMod = 0.0f;         // semitones
+    float cutoffModOct = 0.0f;     // octaves
 };
 
 // ---------- JP-8000 curves (Szabo) ----------
@@ -152,9 +165,14 @@ struct Voice
     float  hpA = 0.0f, hpY[2] {}, hpX[2] {};
 
     Envelope ampEnv, filtEnv;
-    SVF f1[2], f2[2];
-    FilterCoefs c1, c2;
+    Filters::Channel fch[2];
+    Filters::DiodeCoeffs dc;
+    float g = 0.1f;
     int ctrlCounter = 0;
+
+    // noise
+    uint32_t rng[2] { 0x9E3779B9u, 0x85EBCA6Bu };
+    float pink[2][3] {}, brown[2] {};
 
     bool active() const { return ampEnv.active(); }
 };
@@ -166,6 +184,18 @@ public:
     void prepare (double sr)
     {
         sampleRate = sr;
+        // noise filters are defined in Hz, so they sound the same at any (oversampled) rate
+        const double poles[3] = { 16.5, 262.0, 3945.0 }, ref[3] = { 0.99765, 0.96300, 0.57000 }, gains[3] = { 0.0990460, 0.2965164, 1.0526913 };
+        for (int i = 0; i < 3; ++i)
+        {
+            pinkP[i] = (float) std::exp (-2.0 * kPi * poles[i] / sr);
+            pinkB[i] = (float) (gains[i] * (1.0 - pinkP[i]) / (1.0 - ref[i]));
+        }
+        pinkB[3] = 0.1848f * (float) std::sqrt (44100.0 / sr);
+        brownP = (float) std::exp (-2.0 * kPi * 140.0 / sr);
+        const float bw = (float) std::sqrt (sr / 44100.0);     // white noise spreads its power over the whole oversampled band
+        whiteScale = 0.5f * bw;  pinkScale = 0.11f * bw * kPinkTrim;  brownScale = 3.5f * kBrownTrim * (float) std::sqrt (sr / 44100.0);
+        acidHp = (float) (1.0 - std::exp (-2.0 * kPi * Filters::acidFeedbackHpHz / sr));
         for (auto& v : voices) { v = Voice(); }
         heldStack.clear();
         heldStack.reserve (128);
@@ -254,9 +284,14 @@ public:
         const int   n      = std::clamp (params.saws, 1, kMaxSaws);
         const bool  hpOn   = params.jpHpf && n > 1;
         const float subLvl = params.sub * 0.9f;
-        const int   ftype  = params.filterType;
-        const bool  two    = params.slope24;
+        const int   fMode  = params.filterType == 1 ? Filters::bandPass : params.filterType == 2 ? Filters::highPass : Filters::lowPass;
+        const float reso   = std::clamp (params.reso, 0.0f, 1.0f);
         const float velS   = params.velSens;
+        const bool  driveOn = params.drive > 0.05f;
+        const float driveG  = (float) std::pow (10.0, params.drive / 20.0);
+        const float driveComp = 1.2f / std::sqrt (driveG);
+        const float noiseG  = params.noiseLevel * params.noiseLevel * params.noiseLevel;
+        const int   nColour = params.noiseColour;
 
         for (auto& v : voices)
         {
@@ -297,21 +332,49 @@ public:
                 }
                 v.subPhase += v.subInc; if (v.subPhase >= 1.0) v.subPhase -= 1.0;
 
-                float in[2] = { sL, sR };
-                for (int ch = 0; ch < 2; ++ch)
+                // noise oscillator, mixed in before the filter
+                if (noiseG > 0.0f)
                 {
-                    float lp, bp, hp;
-                    v.f1[ch].process (in[ch], v.c1.a1, v.c1.a2, v.c1.a3, v.c1.k, lp, bp, hp);
-                    float x = ftype == 0 ? lp : ftype == 1 ? bp * v.c1.k : hp;
-                    if (two)
+                    float nz[2];
+                    for (int ch = 0; ch < (params.noiseMono ? 1 : 2); ++ch)
                     {
-                        v.f2[ch].process (x, v.c2.a1, v.c2.a2, v.c2.a3, v.c2.k, lp, bp, hp);
-                        x = ftype == 0 ? lp : ftype == 1 ? bp * v.c2.k : hp;
+                        uint32_t& r = v.rng[ch];
+                        r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+                        const float w = (float) (int32_t) r * (1.0f / 2147483648.0f);
+                        float o;
+                        if (nColour == 1)
+                        {
+                            float* pk = v.pink[ch];
+                            pk[0] = pinkP[0] * pk[0] + w * pinkB[0];
+                            pk[1] = pinkP[1] * pk[1] + w * pinkB[1];
+                            pk[2] = pinkP[2] * pk[2] + w * pinkB[2];
+                            o = (pk[0] + pk[1] + pk[2] + w * pinkB[3]) * pinkScale;
+                        }
+                        else if (nColour == 2)
+                        {
+                            v.brown[ch] = brownP * v.brown[ch] + (1.0f - brownP) * w;
+                            o = v.brown[ch] * brownScale;
+                        }
+                        else o = w * whiteScale;
+                        nz[ch] = o;
                     }
-                    in[ch] = x;
+                    if (params.noiseMono) nz[1] = nz[0];
+                    const float mid = 0.5f * (nz[0] + nz[1]), side = 0.5f * (nz[0] - nz[1]) * params.noiseWidth;
+                    sL += (mid + side) * noiseG;
+                    sR += (mid - side) * noiseG;
                 }
 
-                const float g = env * velGain * 0.14f;
+                float in[2] = { sL * kPreGain, sR * kPreGain };
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    float x = in[ch];
+                    auto& fc = v.fch[ch];
+                    if (driveOn) x = fc.drive.run (x * driveG) * driveComp;   // anti-aliased saturation
+                    else fc.drive.follow (x);
+                    in[ch] = fc.process (x, params.filterModel, fMode, params.slope, v.g, reso, v.dc, acidHp);
+                }
+
+                const float g = env * velGain * (0.14f / kPreGain);
                 L[s] += in[0] * g;
                 R[s] += in[1] * g;
 
@@ -328,6 +391,11 @@ public:
     double detuneAmount() const { return detAmt; }
 
 private:
+    static constexpr float kPreGain = 0.4f;          // keeps the voice level where the analog-style filters expect it
+    static constexpr float kPinkTrim = 1.0f, kBrownTrim = 1.0f;
+    float pinkP[3] {}, pinkB[4] {}, brownP = 0.99f, whiteScale = 0.5f, pinkScale = 0.11f, brownScale = 3.5f, acidHp = 0.001f;
+    static uint32_t rngSeed (std::mt19937& g) { return (uint32_t) g(); }
+
     void startVoice (Voice& v, int note, float vel)
     {
         const bool wasActive = v.active();
@@ -342,7 +410,8 @@ private:
                 v.phase[i] = params.randomPhase ? uni (rng) : std::fmod (0.1 + i * 0.6180339887, 1.0);
             v.subPhase = 0.0;
             v.hpY[0] = v.hpY[1] = v.hpX[0] = v.hpX[1] = 0.0f;
-            for (int ch = 0; ch < 2; ++ch) { v.f1[ch].reset(); v.f2[ch].reset(); }
+            for (int ch = 0; ch < 2; ++ch) { v.fch[ch].reset(); v.pink[ch][0] = v.pink[ch][1] = v.pink[ch][2] = 0.0f; v.brown[ch] = 0.0f; }
+            v.rng[0] = (uint32_t) (rngSeed (rng) | 1u); v.rng[1] = (uint32_t) (rngSeed (rng) | 1u);
             v.ampEnv.reset(); v.filtEnv.reset();
         }
         v.ampEnv.noteOn();
@@ -399,7 +468,7 @@ private:
         }
         else v.currentNote = v.targetNote;
 
-        const double noteNum = v.currentNote + params.octave * 12.0 + params.fineCents / 100.0 + bendSemis;
+        const double noteNum = v.currentNote + params.octave * 12.0 + params.fineCents / 100.0 + bendSemis + params.pitchMod;
         const double f0 = 440.0 * std::pow (2.0, (noteNum - 69.0) / 12.0);
         const double maxInc = 0.45;
         for (int i = 0; i < n; ++i)
@@ -407,16 +476,12 @@ private:
         v.subInc = std::min (maxInc, 0.5 * f0 / sampleRate);
         v.hpA = (float) std::exp (-2.0 * kPi * std::min (f0, sampleRate * 0.25) / sampleRate);
 
-        // filter
-        const double semis = params.envAmt * 60.0 * v.filtEnv.level + params.keyTrack * (v.currentNote - 60.0);
-        const double fc = std::clamp ((double) params.cutoff * std::pow (2.0, semis / 12.0), 20.0, sampleRate * 0.45);
-        const float resK = 2.0f - 1.94f * std::clamp (params.reso, 0.0f, 1.0f);
-        if (params.slope24)
-        {
-            v.c1 = makeCoefs (fc, sampleRate, 1.41421f);
-            v.c2 = makeCoefs (fc, sampleRate, resK);
-        }
-        else v.c1 = makeCoefs (fc, sampleRate, resK);
+        // filter (MultiFilter's engine, per voice)
+        const double semis = params.envAmt * 60.0 * v.filtEnv.level + params.keyTrack * (v.currentNote - 60.0) + params.cutoffModOct * 12.0;
+        const double fc = std::clamp ((double) params.cutoff * std::pow (2.0, semis / 12.0), 20.0, std::min (20000.0, sampleRate * 0.45));
+        v.g = (float) std::tan (kPi * fc / sampleRate);
+        if (params.filterModel == Filters::acid)
+            { const float a = Filters::acidA ((float) fc, sampleRate); v.dc.set (a, Filters::acidK ((float) fc, std::clamp (params.reso, 0.0f, 1.0f), a)); }
     }
 
     void rebuildLayout()

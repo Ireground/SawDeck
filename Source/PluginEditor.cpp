@@ -230,6 +230,75 @@ private:
 };
 
 // =====================================================================
+// Dropdown with a caption on top (LCD style, like the preset box)
+class ComboCell : public Component
+{
+public:
+    ComboCell (AudioProcessorValueTreeState& state, const String& paramId, const String& title) : caption (title)
+    {
+        if (auto* ch = dynamic_cast<AudioParameterChoice*> (state.getParameter (paramId)))
+            box.addItemList (ch->choices, 1);
+        box.setJustificationType (Justification::centred);
+        addAndMakeVisible (box);
+        attachment = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (state, paramId, box);
+    }
+    void paint (Graphics& g) override
+    {
+        g.setColour (col::label);
+        g.setFont (uiFont (11.0f));
+        g.drawText (caption, getLocalBounds().removeFromTop (14), Justification::centred, false);
+    }
+    void resized() override { box.setBounds (getLocalBounds().withTrimmedTop (17).withHeight (24)); }
+    ComboBox box;
+private:
+    String caption;
+    std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+};
+
+// =====================================================================
+// Small LCD showing the LFO wave with a moving dot
+class LfoScope : public Component
+{
+public:
+    explicit LfoScope (SawDeckProcessor& p) : proc (p) {}
+    void paint (Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        g.setColour (col::lcd);
+        g.fillRoundedRectangle (b, 4.0f);
+        auto a = b.reduced (6.0f, 6.0f);
+        const int sh = (int) std::round (proc.apvts.getRawParameterValue ("lfoShape")->load());
+        auto shape = [sh] (float ph)
+        {
+            switch (sh)
+            {
+                case 0: return std::sin (ph * MathConstants<float>::twoPi);
+                case 1: return ph < 0.5f ? 4 * ph - 1 : 3 - 4 * ph;
+                case 2: return 2 * ph - 1;
+                case 3: return 1 - 2 * ph;
+                case 4: return ph < 0.5f ? 1.0f : -1.0f;
+                case 5: return ph < 0.25f ? 0.6f : ph < 0.5f ? -0.3f : ph < 0.75f ? 0.9f : -0.7f;
+                default: return std::sin (ph * 6.283f) * 0.6f + std::sin (ph * 15.0f) * 0.3f;
+            }
+        };
+        Path w;
+        for (int i = 0; i <= 48; ++i)
+        {
+            const float ph = (float) i / 48.0f;
+            const Point<float> pt (a.getX() + ph * a.getWidth(), a.getCentreY() - shape (ph) * a.getHeight() * 0.45f);
+            if (i == 0) w.startNewSubPath (pt); else w.lineTo (pt);
+        }
+        g.setColour (col::lcdText.withAlpha (0.35f));
+        g.strokePath (w, PathStrokeType (1.3f));
+        const float ph = proc.lfo.displayPhase(), v = proc.lfo.lastValue;
+        g.setColour (col::lcdText);
+        g.fillEllipse (a.getX() + ph * a.getWidth() - 3.0f, a.getCentreY() - v * a.getHeight() * 0.45f - 3.0f, 6.0f, 6.0f);
+    }
+private:
+    SawDeckProcessor& proc;
+};
+
+// =====================================================================
 // LCD: preset name, the actual saw stack (detune + level) and the stereo field
 class SawDisplay : public Component
 {
@@ -379,22 +448,49 @@ public:
           fA (st, "fA", "A", true), fD (st, "fD", "D", true), fS (st, "fS", "S", true), fR (st, "fR", "R", true),
           aA (st, "aA", "A", true), aD (st, "aD", "D", true), aS (st, "aS", "S", true), aR (st, "aR", "R", true),
           vel (st, "vel", "VELOCITY"), voices (st, "voices", "VOICES"), bend (st, "bend", "BEND"), volume (st, "volume", "VOLUME"),
+          drive (st, "fDrive", "DRIVE"), model (st, "fModel", "MODEL"),
+          nLevel (st, "nLevel", "LEVEL"), nWidth (st, "nWidth", "WIDTH"), nColour (st, "nColour", "COLOUR"), nChannels (st, "nChannels", "CHANNELS"),
+          lShape (st, "lfoShape", "SHAPE"), lMode (st, "lfoMode", "MODE"), lDiv (st, "lfoDiv", "RATE"), lRate (st, "lfoRate", "RATE"),
+          lT1 (st, "lfoT1", "TARGET 1"), lT2 (st, "lfoT2", "TARGET 2"), lA1 (st, "lfoA1", "AMOUNT 1", false, true), lA2 (st, "lfoA2", "AMOUNT 2", false, true),
+          osLive (st, "osLive", "OVERSAMPLE LIVE"), osRender (st, "osRender", "OVERSAMPLE RENDER"), lfoScope (p),
           keyboard (p.keyboardState, MidiKeyboardComponent::horizontalKeyboard)
     {
         for (auto* k : { &saws, &detune, &mix, &spread, &octave, &fine, &sub, &glide, &cutoff, &reso, &fenv, &key,
-                         &fA, &fD, &fS, &fR, &aA, &aD, &aS, &aR, &vel, &voices, &bend, &volume })
+                         &fA, &fD, &fS, &fR, &aA, &aD, &aS, &aR, &vel, &voices, &bend, &volume,
+                         &drive, &nLevel, &nWidth, &lRate, &lA1, &lA2 })
             addAndMakeVisible (k);
+        for (auto* c : { &model, &nColour, &nChannels, &lShape, &lMode, &lDiv, &lT1, &lT2, &osLive, &osRender })
+            addAndMakeVisible (c);
+        addAndMakeVisible (lfoScope);
+        osLive.box.setTooltip ("Oversampling while you play and work. Off = lowest CPU.");
+        osRender.box.setTooltip ("Oversampling when REAPER renders or freezes (offline). Use 4x or 8x for the cleanest result.");
+        model.box.setTooltip ("Moog Ladder, Sallen-Key, State Variable, Acid (303-style diode ladder) or Scream (MS-20-style, self-oscillating).");
 
         addAndMakeVisible (display);
         addAndMakeVisible (meter);
 
         setupLed (randPhase, "RANDOM PHASE"); randAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (st, "randPhase", randPhase);
         setupLed (jpHpf, "JP HIGH-PASS");     hpfAtt  = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (st, "jpHpf", jpHpf);
-        setupLed (slope24, "24 dB");          slopeAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (st, "f24", slope24);
+        const char* slopeNames[] = { "6", "12", "24" };
+        for (int i = 0; i < 3; ++i)
+        {
+            setupLed (slopeBtn[i], slopeNames[i]);
+            slopeBtn[i].setRadioGroupId (4243);
+            slopeBtn[i].onClick = [this, i]
+            {
+                if (! slopeBtn[i].getToggleState()) return;
+                if (auto* prm = st.getParameter ("fSlope"))
+                {
+                    prm->beginChangeGesture();
+                    prm->setValueNotifyingHost (prm->convertTo0to1 ((float) i));
+                    prm->endChangeGesture();
+                }
+            };
+        }
         randPhase.setTooltip ("On: every note starts the saws at random phases (like the JP-8000's free-running oscillators). Off: same phases every note, punchier and repeatable.");
         jpHpf.setTooltip ("The JP-8000's pitch-tracking high-pass filter on the saw stack. Cleans up the low end like the original.");
 
-        const char* typeNames[] = { "LPF", "BPF", "HPF" };
+        const char* typeNames[] = { "LP", "BP", "HP" };
         for (int i = 0; i < 3; ++i)
         {
             setupLed (typeBtn[i], typeNames[i]);
@@ -446,6 +542,16 @@ public:
         for (int i = 0; i < 3; ++i)
             if (typeBtn[i].getToggleState() != (i == t))
                 typeBtn[i].setToggleState (i == t, dontSendNotification);
+        const int sl = (int) st.getRawParameterValue ("fSlope")->load();
+        for (int i = 0; i < 3; ++i)
+            if (slopeBtn[i].getToggleState() != (i == sl))
+                slopeBtn[i].setToggleState (i == sl, dontSendNotification);
+        const bool synced = st.getRawParameterValue ("lfoMode")->load() < 0.5f;
+        lDiv.setVisible (synced);
+        lRate.setVisible (! synced);
+        lfoScope.repaint();
+        const int osNow = proc.currentOversampling();
+        if (osNow != lastOs) { lastOs = osNow; repaint (voiceSec); }
 
         meter.setLevels (proc.peakL.exchange (0.0f), proc.peakR.exchange (0.0f), proc.activeVoices.load());
 
@@ -479,11 +585,10 @@ public:
         g.setFont (uiFont (10.0f, false));
         g.setColour (col::dim);
         g.drawText ("7 saws = the original JP-8000 layout", Rectangle<int> (238, 226, 240, 14), Justification::centred, false);
-        g.drawText ("TYPE", Rectangle<int> (660, 86, 60, 12), Justification::centredLeft, false);
-        g.drawText ("SLOPE", Rectangle<int> (660, 176, 60, 12), Justification::centredLeft, false);
-        g.drawText (lastMono ? "MONO / LEGATO" : "POLY", Rectangle<int> (630, 392, 244, 14), Justification::centred, false);
-        g.drawText ("Voices 1 = mono legato with glide", Rectangle<int> (630, 410, 244, 14), Justification::centred, false);
-        g.drawText ("Double-click a control to reset it", Rectangle<int> (630, 428, 244, 14), Justification::centred, false);
+        g.drawText ("MODE", Rectangle<int> (658, 136, 60, 12), Justification::centredLeft, false);
+        g.drawText ("SLOPE (dB)", Rectangle<int> (658, 196, 80, 12), Justification::centredLeft, false);
+        g.drawText (String (lastMono ? "MONO / LEGATO" : "POLY") + "   |   running at " + (lastOs <= 0 ? String ("1x") : String (1 << lastOs) + "x"),
+                    Rectangle<int> (624, 389, 258, 14), Justification::centred, false);
     }
 
     void resized() override
@@ -506,10 +611,11 @@ public:
         sub.setBounds    (497, 172, 68, 82); glide.setBounds (567, 172, 68, 82);
 
         // filter
-        for (int i = 0; i < 3; ++i) typeBtn[i].setBounds (660, 100 + i * 22, 64, 20);
-        slope24.setBounds (660, 190, 64, 20);
-        cutoff.setBounds (734, 88, 124, 82); reso.setBounds (860, 88, 124, 82);
-        fenv.setBounds   (734, 172, 124, 82); key.setBounds (860, 172, 124, 82);
+        model.setBounds (656, 86, 110, 44);
+        for (int i = 0; i < 3; ++i) typeBtn[i].setBounds (656 + i * 38, 150, 38, 20);
+        for (int i = 0; i < 3; ++i) slopeBtn[i].setBounds (656 + i * 38, 210, 38, 20);
+        cutoff.setBounds (772, 88, 70, 82); reso.setBounds (844, 88, 70, 82); drive.setBounds (916, 88, 70, 82);
+        fenv.setBounds   (772, 172, 70, 82); key.setBounds (844, 172, 70, 82);
 
         // filter env / amp env
         int x = 24;
@@ -523,8 +629,27 @@ public:
         bend.setBounds   (714, 292, 80, 94);
         volume.setBounds (796, 292, 80, 94);
         meter.setBounds  (886, 290, 94, 158);
+        osLive.setBounds (628, 406, 124, 44);
+        osRender.setBounds (756, 406, 124, 44);
 
-        keyboard.setBounds (12, 460, 976, 92);
+        // noise
+        nLevel.setBounds (22, 492, 68, 92);
+        nWidth.setBounds (92, 492, 68, 92);
+        nColour.setBounds (170, 494, 116, 44);
+        nChannels.setBounds (170, 556, 116, 44);
+
+        // lfo
+        lfoScope.setBounds (322, 492, 96, 64);
+        lShape.setBounds (430, 490, 118, 44);
+        lMode.setBounds  (556, 490, 118, 44);
+        lDiv.setBounds   (682, 490, 118, 44);
+        lRate.setBounds  (706, 482, 70, 80);
+        lT1.setBounds    (430, 578, 118, 44);
+        lA1.setBounds    (556, 560, 72, 84);
+        lT2.setBounds    (682, 578, 118, 44);
+        lA2.setBounds    (808, 560, 72, 84);
+
+        keyboard.setBounds (12, 652, 976, 92);
         keyboard.setKeyWidth (976.0f / 36.0f);
     }
 
@@ -646,7 +771,17 @@ private:
     OutputMeter meter;
     KnobBox saws, detune, mix, spread, octave, fine, sub, glide, cutoff, reso, fenv, key,
             fA, fD, fS, fR, aA, aD, aS, aR, vel, voices, bend, volume;
-    ToggleButton randPhase, jpHpf, slope24, typeBtn[3];
+    KnobBox drive;
+    ComboCell model;
+    KnobBox nLevel, nWidth;
+    ComboCell nColour, nChannels, lShape, lMode, lDiv;
+    KnobBox lRate;
+    ComboCell lT1, lT2;
+    KnobBox lA1, lA2;
+    ComboCell osLive, osRender;
+    LfoScope lfoScope;
+    int lastOs = -2;
+    ToggleButton randPhase, jpHpf, slopeBtn[3], typeBtn[3];
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> randAtt, hpfAtt, slopeAtt;
 
     TextButton prevBtn, nextBtn, saveBtn, loadBtn;
@@ -666,6 +801,8 @@ private:
         { { 12, 266, 260, 186 }, "FILTER ENV" },
         { { 280, 266, 330, 186 }, "AMP ENV" },
         { voiceSec,              "VOICE / OUTPUT" },
+        { { 12, 460, 288, 186 }, "NOISE" },
+        { { 308, 460, 680, 186 }, "LFO" },
     };
 };
 
@@ -679,7 +816,7 @@ SawDeckEditor::SawDeckEditor (SawDeckProcessor& p)
     content->sendLookAndFeelChange();
 
     setResizable (true, true);
-    setResizeLimits (600, 336, 2000, 1120);
+    setResizeLimits (600, 451, 2000, 1504);
     getConstrainer()->setFixedAspectRatio ((double) baseW / (double) baseH);
 
     const int w = jlimit (600, 2000, proc.uiWidth);

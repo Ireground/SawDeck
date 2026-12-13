@@ -31,7 +31,7 @@ inline const std::vector<FactoryPreset>& getFactoryPresets()
             { "aA", 0.8f }, { "aD", 1.0f }, { "aS", 1.0f }, { "aR", 2.5f }, { "vel", 0.1f } } },
 
         { "Trance Pluck", { { "saws", 7 }, { "detune", 0.55f }, { "mix", 0.6f }, { "spread", 0.8f },
-            { "cutoff", 500 }, { "reso", 0.25f }, { "fEnv", 0.7f }, { "f24", 1 },
+            { "cutoff", 500 }, { "reso", 0.25f }, { "fEnv", 0.7f }, { "fSlope", 2 },
             { "fA", 0.001f }, { "fD", 0.25f }, { "fS", 0.0f }, { "fR", 0.25f },
             { "aA", 0.001f }, { "aD", 0.35f }, { "aS", 0.0f }, { "aR", 0.3f }, { "vel", 0.5f }, { "volume", 3.0f } } },
 
@@ -41,7 +41,7 @@ inline const std::vector<FactoryPreset>& getFactoryPresets()
             { "aA", 0.001f }, { "aD", 0.2f }, { "aS", 0.9f }, { "aR", 0.2f } } },
 
         { "Future Bass Chords", { { "saws", 9 }, { "detune", 0.6f }, { "mix", 0.7f }, { "spread", 1.0f },
-            { "cutoff", 2500 }, { "reso", 0.2f }, { "fEnv", 0.35f }, { "f24", 1 },
+            { "cutoff", 2500 }, { "reso", 0.2f }, { "fEnv", 0.35f }, { "fSlope", 2 },
             { "fA", 0.02f }, { "fD", 0.4f }, { "fS", 0.4f },
             { "aA", 0.01f }, { "aD", 0.5f }, { "aS", 0.8f }, { "aR", 0.3f } } },
 
@@ -62,13 +62,13 @@ inline const std::vector<FactoryPreset>& getFactoryPresets()
             { "aA", 0.001f }, { "aD", 0.25f }, { "aS", 0.3f }, { "aR", 0.15f } } },
 
         { "Dark Sweep Pad", { { "saws", 11 }, { "detune", 0.62f }, { "mix", 0.8f }, { "spread", 1.0f },
-            { "cutoff", 400 }, { "reso", 0.45f }, { "fEnv", 0.5f }, { "f24", 1 },
+            { "cutoff", 400 }, { "reso", 0.45f }, { "fEnv", 0.5f }, { "fSlope", 2 },
             { "fA", 4.0f }, { "fD", 4.0f }, { "fS", 0.5f }, { "fR", 3.0f },
             { "aA", 1.5f }, { "aS", 1.0f }, { "aR", 3.0f } } },
 
         { "Saw Bass", { { "voices", 1 }, { "glide", 0.04f }, { "saws", 5 }, { "detune", 0.35f }, { "mix", 0.4f },
             { "spread", 0.2f }, { "octave", -1 }, { "sub", 0.5f },
-            { "cutoff", 1500 }, { "reso", 0.2f }, { "fEnv", 0.3f }, { "f24", 1 },
+            { "cutoff", 1500 }, { "reso", 0.2f }, { "fEnv", 0.3f }, { "fSlope", 2 },
             { "fA", 0.001f }, { "fD", 0.3f }, { "fS", 0.2f },
             { "aA", 0.001f }, { "aD", 0.3f }, { "aS", 0.8f }, { "aR", 0.08f } } },
 

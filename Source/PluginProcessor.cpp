@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#include "Lfo.h"
 
 using namespace juce;
 
@@ -48,7 +49,10 @@ AudioProcessorValueTreeState::ParameterLayout SawDeckProcessor::createLayout()
 
     // filter
     ps.push_back (std::make_unique<C> (ParameterID { "fType", 1 }, "Filter Type", StringArray { "LP", "BP", "HP" }, 0));
-    ps.push_back (std::make_unique<B> (ParameterID { "f24", 1 }, "Filter 24 dB", false));
+    ps.push_back (std::make_unique<C> (ParameterID { "fModel", 1 }, "Filter Model", StringArray { "Moog Ladder", "Sallen-Key", "State Variable", "Acid", "Scream" }, 2));
+    ps.push_back (std::make_unique<C> (ParameterID { "fSlope", 1 }, "Filter Slope", StringArray { "6 dB", "12 dB", "24 dB" }, 1));
+    ps.push_back (std::make_unique<F> (ParameterID { "fDrive", 1 }, "Filter Drive", NormalisableRange<float> (0.0f, 24.0f), 0.0f,
+                                       Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
     ps.push_back (std::make_unique<F> (ParameterID { "cutoff", 1 }, "Cutoff", timeRange (20.0f, 20000.0f, 1000.0f), 20000.0f,
                                        Attr().withStringFromValueFunction ([] (float v, int) { return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"; })));
     ps.push_back (std::make_unique<F> (ParameterID { "reso", 1 }, "Resonance", NormalisableRange<float> (0.0f, 1.0f), 0.1f, pct));
@@ -67,19 +71,38 @@ AudioProcessorValueTreeState::ParameterLayout SawDeckProcessor::createLayout()
     ps.push_back (std::make_unique<F> (ParameterID { "aR", 1 }, "Amp Release", timeRange (0.001f, 10.0f, 0.5f), 0.35f, tm));
     ps.push_back (std::make_unique<F> (ParameterID { "vel", 1 }, "Velocity", NormalisableRange<float> (0.0f, 1.0f), 0.3f, pct));
 
+    // noise oscillator
+    ps.push_back (std::make_unique<F> (ParameterID { "nLevel", 1 }, "Noise Level", NormalisableRange<float> (0.0f, 1.0f), 0.0f, pct));
+    ps.push_back (std::make_unique<C> (ParameterID { "nColour", 1 }, "Noise Colour", StringArray { "White", "Pink", "Brown" }, 0));
+    ps.push_back (std::make_unique<C> (ParameterID { "nChannels", 1 }, "Noise Channels", StringArray { "Stereo", "Mono" }, 0));
+    ps.push_back (std::make_unique<F> (ParameterID { "nWidth", 1 }, "Noise Width", NormalisableRange<float> (0.0f, 2.0f), 1.0f, pct));
+
+    // oversampling: separate settings for live playback and for REAPER's render
+    const StringArray osNames { "Off", "2x", "4x", "8x" };
+    ps.push_back (std::make_unique<C> (ParameterID { "osLive", 1 }, "Oversampling Live", osNames, 1));
+    ps.push_back (std::make_unique<C> (ParameterID { "osRender", 1 }, "Oversampling Render", osNames, 3));
+
     // voice / output
     ps.push_back (std::make_unique<I> (ParameterID { "voices", 1 }, "Voices", 1, 16, 8));
     ps.push_back (std::make_unique<I> (ParameterID { "bend", 1 }, "Bend Range", 0, 12, 2));
     ps.push_back (std::make_unique<F> (ParameterID { "volume", 1 }, "Volume", NormalisableRange<float> (-36.0f, 6.0f), -3.0f,
                                        Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
 
-    return { ps.begin(), ps.end() };
+    AudioProcessorValueTreeState::ParameterLayout layout { ps.begin(), ps.end() };
+    LfoParams::add (layout, lfoTargets());
+    return layout;
+}
+
+StringArray SawDeckProcessor::lfoTargets()
+{
+    return { "None", "Cutoff", "Resonance", "Drive", "Pitch", "Noise level", "Detune", "Mix", "Spread", "Volume" };
 }
 
 SawDeckProcessor::SawDeckProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SawDeck", createLayout())
 {
+    lfo.attach (apvts);
 }
 
 bool SawDeckProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -87,9 +110,19 @@ bool SawDeckProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     return layouts.getMainOutputChannelSet() == AudioChannelSet::stereo();
 }
 
-void SawDeckProcessor::prepareToPlay (double sampleRate, int)
+void SawDeckProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    engine.prepare (sampleRate);
+    baseRate = sampleRate;
+    for (int i = 0; i < 3; ++i)
+    {
+        oversamplers[(size_t) i] = std::make_unique<dsp::Oversampling<float>> (2, (size_t) (i + 1), dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+        oversamplers[(size_t) i]->initProcessing ((size_t) samplesPerBlock);
+    }
+    osIndex = -1;
+    lfo.prepare (sampleRate);
+    volCurve.assign ((size_t) samplesPerBlock + 32, 1.0f);
+    applyOversampling();
+    engine.prepare (baseRate * (1 << osIndex));
     engine.setParams (getParamSnapshot());
     outGain.reset (sampleRate, 0.03);
     outGain.setCurrentAndTargetValue (Decibels::decibelsToGain (p ("volume")->load()));
@@ -110,7 +143,13 @@ sawdeck::Params SawDeckProcessor::getParamSnapshot() const
     q.sub         = p ("sub")->load();
     q.glide       = p ("glide")->load();
     q.filterType  = (int) p ("fType")->load();
-    q.slope24     = p ("f24")->load() > 0.5f;
+    q.filterModel = (int) p ("fModel")->load();
+    q.slope       = (int) p ("fSlope")->load();
+    q.drive       = p ("fDrive")->load();
+    q.noiseLevel  = p ("nLevel")->load();
+    q.noiseColour = (int) p ("nColour")->load();
+    q.noiseMono   = p ("nChannels")->load() > 0.5f;
+    q.noiseWidth  = p ("nWidth")->load();
     q.cutoff      = p ("cutoff")->load();
     q.reso        = p ("reso")->load();
     q.envAmt      = p ("fEnv")->load();
@@ -123,25 +162,80 @@ sawdeck::Params SawDeckProcessor::getParamSnapshot() const
     return q;
 }
 
+// picks Live or Render oversampling; true if it changed
+bool SawDeckProcessor::applyOversampling()
+{
+    const int want = jlimit (0, 3, (int) std::round (p (isNonRealtime() ? "osRender" : "osLive")->load()));
+    if (want == osIndex) return false;
+    osIndex = want;
+    setLatencySamples (osIndex == 0 ? 0 : roundToInt (oversamplers[(size_t) osIndex - 1]->getLatencyInSamples()));
+    return true;
+}
+
+sawdeck::Params SawDeckProcessor::modulated (const sawdeck::Params& base, float lv, float& volMul) const
+{
+    auto q = base;
+    q.cutoffModOct = lfo.amountFor (1, lv) * 5.0f;
+    q.reso       = jlimit (0.0f, 1.0f, q.reso + lfo.amountFor (2, lv));
+    q.drive      = jlimit (0.0f, 24.0f, q.drive + lfo.amountFor (3, lv) * 24.0f);
+    q.pitchMod   = lfo.amountFor (4, lv) * 24.0f;
+    q.noiseLevel = jlimit (0.0f, 1.0f, q.noiseLevel + lfo.amountFor (5, lv));
+    q.detune     = jlimit (0.0f, 1.0f, q.detune + lfo.amountFor (6, lv));
+    q.mix        = jlimit (0.0f, 1.0f, q.mix + lfo.amountFor (7, lv));
+    q.spread     = jlimit (0.0f, 1.0f, q.spread + lfo.amountFor (8, lv));
+    volMul       = jlimit (0.0f, 1.0f, 1.0f + lfo.amountFor (9, lv));   // tremolo dips the volume
+    return q;
+}
+
 void SawDeckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
 
-    keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
-    engine.setParams (getParamSnapshot());
+    if (applyOversampling())
+        engine.prepare (baseRate * (1 << osIndex));   // live <-> render switch: start clean at the new rate
 
-    float* L = buffer.getWritePointer (0);
-    float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
-    HeapBlock<float> tmpR;
-    if (R == nullptr) { tmpR.calloc ((size_t) numSamples); R = tmpR.get(); }
+    keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
+    const auto base = getParamSnapshot();
+    lfo.beginBlock (getPlayHead());
+    if ((int) volCurve.size() < numSamples) volCurve.resize ((size_t) numSamples, 1.0f);
+
+    // render target: the oversampled block, or the buffer itself when oversampling is off
+    dsp::AudioBlock<float> block (buffer);
+    float* L; float* R;
+    int factor = 1;
+    std::optional<dsp::AudioBlock<float>> up;
+    if (osIndex > 0)
+    {
+        auto& os = *oversamplers[(size_t) osIndex - 1];
+        up = os.processSamplesUp (block.getSubsetChannelBlock (0, 2));
+        L = up->getChannelPointer (0); R = up->getChannelPointer (1);
+        FloatVectorOperations::clear (L, (int) up->getNumSamples());
+        FloatVectorOperations::clear (R, (int) up->getNumSamples());
+        factor = 1 << osIndex;
+    }
+    else { L = buffer.getWritePointer (0); R = buffer.getWritePointer (1); }
+
+    auto renderRange = [&] (int from, int to)
+    {
+        for (int s = from; s < to; s += 32)   // the LFO updates every 32 samples (< 1 ms)
+        {
+            const int len = jmin (32, to - s);
+            const float lv = lfo.advance (len);
+            lfo.lastValue = lv;
+            float vm = 1.0f;
+            engine.setParams (modulated (base, lv, vm));
+            for (int i = s; i < s + len; ++i) volCurve[(size_t) i] = vm;
+            engine.render (L, R, s * factor, len * factor);
+        }
+    };
 
     int pos = 0;
     for (const auto meta : midi)
     {
         const int evPos = jlimit (0, numSamples, meta.samplePosition);
-        if (evPos > pos) { engine.render (L, R, pos, evPos - pos); pos = evPos; }
+        if (evPos > pos) { renderRange (pos, evPos); pos = evPos; }
 
         const auto m = meta.getMessage();
         if (m.isNoteOn())                     engine.noteOn (m.getNoteNumber(), m.getFloatVelocity());
@@ -151,21 +245,46 @@ void SawDeckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         else if (m.isSustainPedalOff())       engine.sustainPedal (false);
         else if (m.isAllNotesOff() || m.isAllSoundOff()) engine.allNotesOff();
     }
-    if (pos < numSamples) engine.render (L, R, pos, numSamples - pos);
+    if (pos < numSamples) renderRange (pos, numSamples);
+
+    if (osIndex > 0)
+    {
+        auto out = block.getSubsetChannelBlock (0, 2);
+        oversamplers[(size_t) osIndex - 1]->processSamplesDown (out);
+    }
 
     outGain.setTargetValue (Decibels::decibelsToGain (p ("volume")->load()));
+    auto* oL = buffer.getWritePointer (0);
+    auto* oR = buffer.getWritePointer (1);
     for (int i = 0; i < numSamples; ++i)
     {
-        const float g = outGain.getNextValue();
-        L[i] *= g; R[i] *= g;
+        volSmooth += (volCurve[(size_t) i] - volSmooth) * 0.01f;
+        const float g = outGain.getNextValue() * volSmooth;
+        oL[i] *= g; oR[i] *= g;
     }
     activeVoices.store (engine.activeVoiceCount());
     peakL.store (jmax (peakL.load(), buffer.getMagnitude (0, 0, numSamples)));
-    if (buffer.getNumChannels() > 1) peakR.store (jmax (peakR.load(), buffer.getMagnitude (1, 0, numSamples)));
-    else peakR.store (peakL.load());
+    peakR.store (jmax (peakR.load(), buffer.getMagnitude (1, 0, numSamples)));
 }
 
 AudioProcessorEditor* SawDeckProcessor::createEditor() { return new SawDeckEditor (*this); }
+
+// old projects/presets had a "24 dB" switch; it became the Slope selector
+static void migrateOldState (XmlElement& xml)
+{
+    XmlElement* f24 = nullptr; bool hasSlope = false;
+    for (auto* c : xml.getChildIterator())
+    {
+        if (c->getStringAttribute ("id") == "f24") f24 = c;
+        if (c->getStringAttribute ("id") == "fSlope") hasSlope = true;
+    }
+    if (f24 != nullptr && ! hasSlope)
+    {
+        auto* n = xml.createNewChildElement ("PARAM");
+        n->setAttribute ("id", "fSlope");
+        n->setAttribute ("value", f24->getDoubleAttribute ("value") > 0.5 ? 2 : 1);
+    }
+}
 
 // ---------------- presets ----------------
 int SawDeckProcessor::getNumPrograms() { return (int) getFactoryPresets().size(); }
@@ -236,6 +355,7 @@ bool SawDeckProcessor::loadUserPreset (const File& file)
 {
     auto xml = XmlDocument::parse (file);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
+    migrateOldState (*xml);
     auto tree = ValueTree::fromXml (*xml);
     resetAllToDefault();
     for (auto* param : getParameters())
@@ -270,6 +390,7 @@ void SawDeckProcessor::setStateInformation (const void* data, int sizeInBytes)
     uiHeight = xml->getIntAttribute ("uiH", uiHeight);
     currentPresetName = xml->getStringAttribute ("presetName", currentPresetName);
     currentProgram = xml->getIntAttribute ("program", currentProgram);
+    migrateOldState (*xml);
     apvts.replaceState (ValueTree::fromXml (*xml));
 }
 

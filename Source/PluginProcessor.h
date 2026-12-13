@@ -2,6 +2,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "SynthEngine.h"
+#include "Lfo.h"
+#include <juce_dsp/juce_dsp.h>
 
 class SawDeckProcessor : public juce::AudioProcessor
 {
@@ -52,12 +54,23 @@ public:
     std::atomic<int> activeVoices { 0 };
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };
     sawdeck::Params getParamSnapshot() const;
+    static juce::StringArray lfoTargets();
+    Lfo lfo;
+    int currentOversampling() const { return osIndex; }
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void resetAllToDefault();
 
+    bool applyOversampling();
+    sawdeck::Params modulated (const sawdeck::Params& base, float lfoValue, float& volMul) const;
+
     sawdeck::Engine engine;
+    std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 3> oversamplers;
+    int osIndex = 1;
+    double baseRate = 48000.0;
+    std::vector<float> volCurve;
+    float volSmooth = 1.0f;
     juce::SmoothedValue<float> outGain;
     int currentProgram = 0;
 
