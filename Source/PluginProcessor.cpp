@@ -49,7 +49,7 @@ AudioProcessorValueTreeState::ParameterLayout SawDeckProcessor::createLayout()
 
     // filter
     ps.push_back (std::make_unique<C> (ParameterID { "fType", 1 }, "Filter Type", StringArray { "LP", "BP", "HP" }, 0));
-    ps.push_back (std::make_unique<C> (ParameterID { "fModel", 1 }, "Filter Model", StringArray { "Moog Ladder", "Sallen-Key", "State Variable", "Acid", "Scream" }, 2));
+    ps.push_back (std::make_unique<C> (ParameterID { "fModel", 1 }, "Filter Model", StringArray { "Moog Ladder", "Sallen-Key", "State Var", "Acid", "Scream" }, 2));
     ps.push_back (std::make_unique<C> (ParameterID { "fSlope", 1 }, "Filter Slope", StringArray { "6 dB", "12 dB", "24 dB" }, 1));
     ps.push_back (std::make_unique<F> (ParameterID { "fDrive", 1 }, "Filter Drive", NormalisableRange<float> (0.0f, 24.0f), 0.0f,
                                        Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
