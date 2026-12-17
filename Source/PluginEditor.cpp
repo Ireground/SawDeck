@@ -676,6 +676,10 @@ public:
         g.setColour (col::orange);
         g.setFont (uiFont (10.5f).withExtraKerningFactor (0.2f));
         g.drawText (cap ("SUPERSAW SYNTHESIZER"), Rectangle<int> (24, 36, 240, 14), Justification::centredLeft, false);
+        const int tagW = roundToInt (GlyphArrangement::getStringWidth (g.getCurrentFont(), cap ("SUPERSAW SYNTHESIZER")));
+        g.setColour (col::dim);
+        g.setFont (uiFont (10.5f, false));
+        g.drawText ("v" JucePlugin_VersionString, Rectangle<int> (24 + tagW + 10, 36, 60, 14), Justification::centredLeft, false);
         g.setColour (col::tagline);
         g.setFont (uiFont (13.5f).withExtraKerningFactor (0.12f));
         g.drawText (cap ("JP-8000 ALGORITHM"), Rectangle<int> (812, 12, 174, 30), Justification::centredRight, false);
