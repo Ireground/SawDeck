@@ -10,6 +10,9 @@ A simple go-to supersaw synth (VST3), built on the Roland JP-8000 supersaw algor
 4. When it's green, open the run and download **SawDeck-VST3-Windows**.
 5. Unzip it and copy `SawDeck.vst3` into `C:\Program Files\Common Files\VST3`, then rescan plugins in REAPER.
 
+## Skins
+**Theme** (top right) switches between JP (SawDeck's own look), Midnight, Silver, Graphite and Simple, with brightness, accent colour, background tint and tint strength for each skin. The choice is shared with the other Ireground plugins.
+
 ## Controls
 
 **SUPERSAW**

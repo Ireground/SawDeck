@@ -167,7 +167,8 @@ struct Voice
     Envelope ampEnv, filtEnv;
     Filters::Channel fch[2];
     Filters::DiodeCoeffs dc;
-    float g = 0.1f;
+    float g = 0.1f, gStep = 0.0f;       // the cutoff moves in a straight line between control ticks
+    bool gFresh = true;
     int ctrlCounter = 0;
 
     // noise
@@ -196,6 +197,7 @@ public:
         const float bw = (float) std::sqrt (sr / 44100.0);     // white noise spreads its power over the whole oversampled band
         whiteScale = 0.5f * bw;  pinkScale = 0.11f * bw * kPinkTrim;  brownScale = 3.5f * kBrownTrim * (float) std::sqrt (sr / 44100.0);
         acidHp = (float) (1.0 - std::exp (-2.0 * kPi * Filters::acidFeedbackHpHz / sr));
+        slow = (float) (1.0 - std::exp (-1.0 / (0.004 * sr)));
         for (auto& v : voices) { v = Voice(); }
         heldStack.clear();
         heldStack.reserve (128);
@@ -287,7 +289,8 @@ public:
         const int   fMode  = params.filterType == 1 ? Filters::bandPass : params.filterType == 2 ? Filters::highPass : Filters::lowPass;
         const float reso   = std::clamp (params.reso, 0.0f, 1.0f);
         const float velS   = params.velSens;
-        const bool  driveOn = params.drive > 0.05f;
+        const bool  driveOn = params.drive > 0.001f;
+        const float driveIn = std::min (1.0f, params.drive);      // fades in over the first dB, so sweeping Drive up from 0 can't click
         const float driveG  = (float) std::pow (10.0, params.drive / 20.0);
         const float driveComp = 1.2f / std::sqrt (driveG);
         const float noiseG  = params.noiseLevel * params.noiseLevel * params.noiseLevel;
@@ -369,10 +372,11 @@ public:
                 {
                     float x = in[ch];
                     auto& fc = v.fch[ch];
-                    if (driveOn) x = fc.drive.run (x * driveG) * driveComp;   // anti-aliased saturation
+                    if (driveOn) x += (fc.drive.run (x * driveG) * driveComp - x) * driveIn;   // anti-aliased saturation
                     else fc.drive.follow (x);
-                    in[ch] = fc.process (x, params.filterModel, fMode, params.slope, v.g, reso, v.dc, acidHp);
+                    in[ch] = fc.process (x, params.filterModel, fMode, params.slope, v.g, reso, v.dc, acidHp, slow);
                 }
+                v.g += v.gStep;
 
                 const float g = env * velGain * (0.14f / kPreGain);
                 L[s] += in[0] * g;
@@ -393,7 +397,7 @@ public:
 private:
     static constexpr float kPreGain = 0.4f;          // keeps the voice level where the analog-style filters expect it
     static constexpr float kPinkTrim = 1.0f, kBrownTrim = 1.0f;
-    float pinkP[3] {}, pinkB[4] {}, brownP = 0.99f, whiteScale = 0.5f, pinkScale = 0.11f, brownScale = 3.5f, acidHp = 0.001f;
+    float pinkP[3] {}, pinkB[4] {}, brownP = 0.99f, whiteScale = 0.5f, pinkScale = 0.11f, brownScale = 3.5f, acidHp = 0.001f, slow = 0.01f;
     static uint32_t rngSeed (std::mt19937& g) { return (uint32_t) g(); }
 
     void startVoice (Voice& v, int note, float vel)
@@ -413,6 +417,7 @@ private:
             for (int ch = 0; ch < 2; ++ch) { v.fch[ch].reset(); v.pink[ch][0] = v.pink[ch][1] = v.pink[ch][2] = 0.0f; v.brown[ch] = 0.0f; }
             v.rng[0] = (uint32_t) (rngSeed (rng) | 1u); v.rng[1] = (uint32_t) (rngSeed (rng) | 1u);
             v.ampEnv.reset(); v.filtEnv.reset();
+            v.gFresh = true;
         }
         v.ampEnv.noteOn();
         v.filtEnv.noteOn();
@@ -479,7 +484,9 @@ private:
         // filter (MultiFilter's engine, per voice)
         const double semis = params.envAmt * 60.0 * v.filtEnv.level + params.keyTrack * (v.currentNote - 60.0) + params.cutoffModOct * 12.0;
         const double fc = std::clamp ((double) params.cutoff * std::pow (2.0, semis / 12.0), 20.0, std::min (20000.0, sampleRate * 0.45));
-        v.g = (float) std::tan (kPi * fc / sampleRate);
+        const float gNew = (float) std::tan (kPi * fc / sampleRate);
+        if (v.gFresh) { v.g = gNew; v.gStep = 0.0f; v.gFresh = false; }
+        else v.gStep = (gNew - v.g) * (1.0f / (float) kCtrl);
         if (params.filterModel == Filters::acid)
             { const float a = Filters::acidA ((float) fc, sampleRate); v.dc.set (a, Filters::acidK ((float) fc, std::clamp (params.reso, 0.0f, 1.0f), a)); }
     }

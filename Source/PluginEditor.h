@@ -2,15 +2,18 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "ThemePanel.h"
 
 class SawDeckContent;
 
+// SawDeck's own look ("JP"); the other skins come from the shared Ireground theme.
 // JP-8000-style look: slate-blue body, dark navy panels, orange section titles,
 // dark knobs with cyan value rings, grey fader caps, yellow LEDs.
 class SawLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    SawLookAndFeel();
+    SawLookAndFeel() { refreshColours(); }
+    void refreshColours();
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float sliderPos,
@@ -35,11 +38,13 @@ public:
 
 private:
     void timerCallback() override;
+    void themeChanged();
 
     SawDeckProcessor& proc;
     SawLookAndFeel lnf;
     std::unique_ptr<SawDeckContent> content;
     bool sizeReady = false;
+    int pollTicks = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SawDeckEditor)
 };

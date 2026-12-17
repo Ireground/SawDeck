@@ -119,6 +119,7 @@ void SawDeckProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         oversamplers[(size_t) i]->initProcessing ((size_t) samplesPerBlock);
     }
     osIndex = -1;
+    gliding = false;
     lfo.prepare (sampleRate);
     volCurve.assign ((size_t) samplesPerBlock + 32, 1.0f);
     applyOversampling();
@@ -197,7 +198,9 @@ void SawDeckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         engine.prepare (baseRate * (1 << osIndex));   // live <-> render switch: start clean at the new rate
 
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);
-    const auto base = getParamSnapshot();
+    auto base = getParamSnapshot();
+    const std::array<float, 3> knobs { std::log2 (base.cutoff), base.reso, base.drive };
+    if (! gliding) { glided = knobs; gliding = true; }
     lfo.beginBlock (getPlayHead());
     if ((int) volCurve.size() < numSamples) volCurve.resize ((size_t) numSamples, 1.0f);
 
@@ -225,6 +228,10 @@ void SawDeckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             const float lv = lfo.advance (len);
             lfo.lastValue = lv;
             float vm = 1.0f;
+            // filter knobs arrive in steps (mouse, automation): glide over about 15 ms, or a sweep sounds grainy
+            const float k = 1.0f - std::exp (-(float) len / (0.015f * (float) baseRate));
+            for (size_t i = 0; i < 3; ++i) glided[i] += (knobs[i] - glided[i]) * k;
+            base.cutoff = std::exp2 (glided[0]); base.reso = glided[1]; base.drive = glided[2];
             engine.setParams (modulated (base, lv, vm));
             for (int i = s; i < s + len; ++i) volCurve[(size_t) i] = vm;
             engine.render (L, R, s * factor, len * factor);

@@ -71,6 +71,8 @@ private:
     double baseRate = 48000.0;
     std::vector<float> volCurve;
     float volSmooth = 1.0f;
+    std::array<float, 3> glided {};        // cutoff (octaves), resonance, drive
+    bool gliding = false;
     juce::SmoothedValue<float> outGain;
     int currentProgram = 0;
 

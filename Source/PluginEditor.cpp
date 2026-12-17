@@ -4,21 +4,76 @@ using namespace juce;
 
 namespace col
 {
-    const Colour body       { 0xff3d5573 };
-    const Colour bodyDark   { 0xff324862 };
-    const Colour panel      { 0xff2f445e };
-    const Colour panelEdge  { 0xff58719a };
-    const Colour titleBand  { 0xff283b53 };
-    const Colour orange     { 0xfff2923f };
-    const Colour label      { 0xffd9e0ea };
-    const Colour dim        { 0xff98a9bf };
-    const Colour cyan       { 0xff63d2dc };
-    const Colour track      { 0xff1f2e42 };
-    const Colour ledOn      { 0xfff6c445 };
-    const Colour ledOff     { 0xff4a5a70 };
-    const Colour lcd        { 0xff080b0e };
-    const Colour lcdText    { 0xff4fd6e6 };
+    static Colour body, bodyDark, panel, panelEdge, titleBand, orange, label, dim, cyan, track, ledOn, ledOff, lcd, lcdText, btn, slot, logo, tagline, popup, popupHi, popupHiText, lcdEdge, meter;
+    static int style = -1;                       // -1 = SawDeck's own JP look
+    static bool jp()     { return style < 0; }
+    static bool simple() { return style == 4; }
+
+    static void apply()
+    {
+        const auto& T = ith::palette();
+        const bool own = ith::state().skin == ith::numSkins;
+        style = own ? -1 : T.knobStyle;
+        if (own)
+        {
+            // the original JP-8000 colours, moved by the theme panel's adjustments
+            const auto& a = ith::state().adj[ith::numSkins];
+            const auto d = ith::State::defaults (ith::numSkins);
+            const float off = 0.4f * (d.bright - a.bright);
+            auto c = [&] (uint32 argb)
+            {
+                const Colour k (argb);
+                const bool tinted = a.tint != d.tint || std::abs (a.tintStrength - d.tintStrength) > 0.005f;
+                const auto& t = ith::tints[a.tint];
+                return Colour::fromHSL (tinted ? t.hue / 360.0f : k.getHue(), tinted ? jlimit (0.0f, 1.0f, t.sat / 100.0f * a.tintStrength) : k.getSaturationHSL(),
+                                        jlimit (0.0f, 1.0f, k.getLightness() + off), 1.0f);
+            };
+            body = c (0xff3d5573);
+            bodyDark = c (0xff324862);
+            panel = c (0xff2f445e);
+            panelEdge = c (0xff58719a);
+            titleBand = c (0xff283b53);
+            orange = Colour (0xfff2923f);
+            label = Colour (0xffd9e0ea);
+            dim = Colour (0xff98a9bf);
+            cyan = T.accent;
+            track = c (0xff1f2e42);
+            ledOn = Colour (0xfff6c445);
+            ledOff = c (0xff4a5a70);
+            lcd = Colour (0xff080b0e);
+            lcdText = Colour (0xff4fd6e6);
+            btn = c (0xff24354b);
+            slot = c (0xff111a26);
+            logo = Colour (0xffc9d3df);
+            tagline = Colour (0xff6a83a6);
+            popup = c (0xff1e2c3e);
+            popupHi = c (0xff3a6f86);
+            popupHiText = Colour (0xffffffff);
+            lcdEdge = c (0xff1b2735);
+            meter = T.accent;
+            return;
+        }
+        const bool light = ! T.dark, graphite = T.dark && style == 3, flat = T.dark && style == 4;
+        body = flat ? T.bg : T.bgTop;  bodyDark = T.bg;
+        panel = light || graphite || flat ? T.panel : T.inset;
+        panelEdge = T.line;  titleBand = T.inset2;
+        orange = flat ? T.accent : T.highlight;
+        label = T.text;  dim = T.label;  cyan = meter = T.accent;
+        track = T.track.withAlpha (0.6f);
+        ledOn = T.accent;  ledOff = T.track;
+        lcd = light ? Colour (0xff1d2228) : graphite || flat ? T.inset : T.panel;
+        lcdText = ith::state().accentNow();                  // the display stays dark in every skin
+        lcdEdge = light ? Colour (0xff3a4149) : T.line;
+        btn = light ? T.inset : graphite ? T.inset2 : flat ? T.inset : T.panel;
+        slot = light ? T.inset2 : T.bg;
+        logo = flat ? T.accent : T.text;  tagline = T.label;
+        popup = light ? T.panel : T.inset;
+        popupHi = ui::fill();  popupHiText = ith::onColour (popupHi);
+    }
 }
+
+// "FILTER ENV" in most skins, "Filter env" in Simple
+static String cap (const String& s) { return col::simple() ? ui::label (s) : s; }
 
 static Font uiFont (float size, bool bold = true)
 {
@@ -34,20 +89,25 @@ static Font monoFont (float size)
 }
 
 // =====================================================================
-SawLookAndFeel::SawLookAndFeel()
+void SawLookAndFeel::refreshColours()
 {
     setColour (ComboBox::backgroundColourId, col::lcd);
     setColour (ComboBox::textColourId, col::lcdText);
     setColour (ComboBox::outlineColourId, col::panelEdge);
     setColour (ComboBox::arrowColourId, col::lcdText);
-    setColour (PopupMenu::backgroundColourId, Colour (0xff1e2c3e));
+    setColour (PopupMenu::backgroundColourId, col::popup);
     setColour (PopupMenu::textColourId, col::label);
     setColour (PopupMenu::headerTextColourId, col::orange);
-    setColour (PopupMenu::highlightedBackgroundColourId, Colour (0xff3a6f86));
-    setColour (PopupMenu::highlightedTextColourId, Colours::white);
+    setColour (PopupMenu::highlightedBackgroundColourId, col::popupHi);
+    setColour (PopupMenu::highlightedTextColourId, col::popupHiText);
     setColour (TextButton::textColourOffId, col::label);
     setColour (TextButton::textColourOnId, col::label);
     setColour (Label::textColourId, col::label);
+    for (int id : { (int) Slider::textBoxOutlineColourId, (int) Slider::textBoxBackgroundColourId }) setColour (id, Colours::transparentBlack);
+    setColour (Slider::textBoxTextColourId, col::label);
+    setColour (TooltipWindow::backgroundColourId, col::popup);
+    setColour (TooltipWindow::textColourId, col::label);
+    setColour (TooltipWindow::outlineColourId, col::panelEdge);
 }
 
 void SawLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos,
@@ -59,6 +119,12 @@ void SawLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, 
     const float r = size * 0.5f;
     const float angle = startAngle + pos * (endAngle - startAngle);
     const float arcR = r - 2.0f;
+    if (! col::jp())
+    {
+        ui::knob (g, c, col::simple() ? r - 5.0f : arcR, startAngle, endAngle, pos, (bool) s.getProperties().getWithDefault ("bipolar", false),
+                  col::cyan, s.isEnabled(), s.isMouseOverOrDragging());
+        return;
+    }
 
     Path trackArc;
     trackArc.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
@@ -119,11 +185,21 @@ void SawLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, 
 
     // slot
     auto slot = Rectangle<float> (cx - 3.0f, top - 2.0f, 6.0f, bottom - top + 4.0f);
-    g.setColour (Colour (0xff111a26));
+    g.setColour (col::slot);
     g.fillRoundedRectangle (slot, 3.0f);
     auto fill = Rectangle<float> (cx - 1.5f, sliderPos, 3.0f, bottom - sliderPos);
     g.setColour (col::cyan);
     g.fillRoundedRectangle (fill, 1.5f);
+
+    if (col::simple() || col::style == 3)
+    {
+        const float hr = s.isMouseOverOrDragging() ? 8.0f : 7.0f;
+        g.setColour (col::panel);
+        g.fillEllipse (cx - hr - 2.0f, sliderPos - hr - 2.0f, hr * 2.0f + 4.0f, hr * 2.0f + 4.0f);
+        g.setColour (col::cyan);
+        g.fillEllipse (cx - hr, sliderPos - hr, hr * 2.0f, hr * 2.0f);
+        return;
+    }
 
     // cap
     auto cap = Rectangle<float> (cx - 13.0f, sliderPos - 7.0f, 26.0f, 14.0f);
@@ -139,6 +215,20 @@ void SawLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, 
 void SawLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool highlighted, bool)
 {
     auto r = b.getLocalBounds().toFloat();
+    const int seg = b.getProperties().getWithDefault ("seg", -1);
+    if (seg >= 0 && ! col::jp())
+    {
+        // one joined strip of three
+        const float rad = jmin (ui::round(), r.getHeight() * 0.5f);
+        Path p;
+        p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), rad, rad, seg == 0, seg == 2, seg == 0, seg == 2);
+        g.setColour (b.getToggleState() ? ui::fill() : highlighted ? ui::button (true) : col::btn);
+        g.fillPath (p);
+        g.setColour (b.getToggleState() ? ith::onColour (ui::fill()) : col::label);
+        g.setFont (uiFont (11.5f));
+        g.drawText (b.getButtonText(), r, Justification::centred, false);
+        return;
+    }
     const float d = 9.0f;
     auto led = Rectangle<float> (r.getX() + 3.0f, r.getCentreY() - d * 0.5f, d, d);
     const bool on = b.getToggleState();
@@ -155,19 +245,20 @@ void SawLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool highli
 
     g.setColour (on ? col::label : col::dim);
     g.setFont (uiFont (11.0f));
-    g.drawText (b.getButtonText(), r.withLeft (led.getRight() + 6.0f), Justification::centredLeft, false);
+    g.drawText (cap (b.getButtonText()), r.withLeft (led.getRight() + 6.0f), Justification::centredLeft, false);
 }
 
 void SawLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&, bool highlighted, bool down)
 {
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    Colour fill (0xff24354b);
+    Colour fill = col::btn;
     if (down) fill = fill.darker (0.3f);
     else if (highlighted) fill = fill.brighter (0.15f);
     g.setColour (fill);
-    g.fillRoundedRectangle (r, 4.0f);
+    const float rad = col::style == 3 ? r.getHeight() * 0.5f : 4.0f;
+    g.fillRoundedRectangle (r, rad);
     g.setColour (col::panelEdge);
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    g.drawRoundedRectangle (r, rad, 1.0f);
 }
 
 Font SawLookAndFeel::getTextButtonFont (TextButton&, int) { return uiFont (11.0f); }
@@ -200,9 +291,6 @@ public:
         slider.setSliderStyle (fader ? Slider::LinearVertical : Slider::RotaryVerticalDrag);
         slider.setTextBoxStyle (Slider::TextBoxBelow, false, 70, 16);
         slider.getProperties().set ("bipolar", bipolar);
-        slider.setColour (Slider::textBoxTextColourId, col::label);
-        slider.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
-        slider.setColour (Slider::textBoxBackgroundColourId, Colours::transparentBlack);
         slider.setMouseDragSensitivity (220);
         addAndMakeVisible (slider);
         attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (state, paramId, slider);
@@ -214,7 +302,7 @@ public:
     {
         g.setColour (col::label);
         g.setFont (uiFont (11.0f));
-        g.drawText (caption, getLocalBounds().removeFromTop (14), Justification::centred, false);
+        g.drawText (cap (caption), getLocalBounds().removeFromTop (14), Justification::centred, false);
     }
     void resized() override
     {
@@ -246,7 +334,7 @@ public:
     {
         g.setColour (col::label);
         g.setFont (uiFont (11.0f));
-        g.drawText (caption, getLocalBounds().removeFromTop (14), Justification::centred, false);
+        g.drawText (cap (caption), getLocalBounds().removeFromTop (14), Justification::centred, false);
     }
     void resized() override { box.setBounds (getLocalBounds().withTrimmedTop (17).withHeight (24)); }
     ComboBox box;
@@ -323,7 +411,7 @@ public:
         auto b = getLocalBounds().toFloat();
         g.setColour (col::lcd);
         g.fillRoundedRectangle (b, 5.0f);
-        g.setColour (Colour (0xff1b2735));
+        g.setColour (col::lcdEdge);
         g.drawRoundedRectangle (b.reduced (0.5f), 5.0f, 1.5f);
 
         auto in = b.reduced (10.0f, 7.0f);
@@ -407,7 +495,7 @@ public:
         auto b = getLocalBounds().toFloat();
         g.setFont (uiFont (11.0f));
         g.setColour (col::label);
-        g.drawText ("OUTPUT", b.removeFromTop (14.0f), Justification::centred, false);
+        g.drawText (cap ("OUTPUT"), b.removeFromTop (14.0f), Justification::centred, false);
         auto info = b.removeFromBottom (16.0f);
         g.setFont (monoFont (11.0f));
         g.drawText (String (activeVoices) + " playing", info, Justification::centred, false);
@@ -416,13 +504,13 @@ public:
         for (int ch = 0; ch < 2; ++ch)
         {
             auto bar = Rectangle<float> (b.getX() + ch * 20.0f, b.getY(), 14.0f, b.getHeight());
-            g.setColour (Colour (0xff111a26));
+            g.setColour (col::slot);
             g.fillRoundedRectangle (bar, 3.0f);
             const float db = Decibels::gainToDecibels (lvl[ch], -60.0f);
             const float frac = jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f);
             auto f = bar.reduced (2.0f);
             f = f.removeFromBottom (f.getHeight() * frac);
-            g.setColour (lvl[ch] >= 1.0f ? Colour (0xffe8503a) : col::cyan);
+            g.setColour (lvl[ch] >= 1.0f ? Colour (0xffe8503a) : col::meter);
             g.fillRoundedRectangle (f, 2.0f);
             // 0 dB tick
             const float zeroY = bar.getBottom() - 2.0f - (bar.getHeight() - 4.0f) * (60.0f / 66.0f);
@@ -475,6 +563,7 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             setupLed (slopeBtn[i], slopeNames[i]);
+            slopeBtn[i].getProperties().set ("seg", i);
             slopeBtn[i].setRadioGroupId (4243);
             slopeBtn[i].onClick = [this, i]
             {
@@ -494,6 +583,7 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             setupLed (typeBtn[i], typeNames[i]);
+            typeBtn[i].getProperties().set ("seg", i);
             typeBtn[i].setRadioGroupId (4242);
             typeBtn[i].onClick = [this, i]
             {
@@ -508,9 +598,10 @@ public:
         }
 
         // presets
-        for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &loadBtn }) addAndMakeVisible (b);
+        for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &loadBtn, &themeBtn }) addAndMakeVisible (b);
         prevBtn.setButtonText ("<"); nextBtn.setButtonText (">");
-        saveBtn.setButtonText ("SAVE"); loadBtn.setButtonText ("LOAD");
+        themeBtn.setTooltip ("Skins and colours, shared with your other plugins");
+        themeBtn.onClick = [this] { theme.setVisible (! theme.isVisible()); theme.toFront (false); };
         addAndMakeVisible (presetBox);
         presetBox.setJustificationType (Justification::centred);
         presetBox.onChange = [this] { onPresetChosen(); };
@@ -524,16 +615,26 @@ public:
         keyboard.setAvailableRange (36, 96);
         keyboard.setScrollButtonsVisible (false);
         keyboard.setWantsKeyboardFocus (false);
+        addAndMakeVisible (keyboard);
+        addChildComponent (theme);
+        refreshTheme();
+
+        setSize (SawDeckEditor::baseW, SawDeckEditor::baseH);
+    }
+
+    void refreshTheme()
+    {
+        saveBtn.setButtonText (cap ("SAVE")); loadBtn.setButtonText (cap ("LOAD")); themeBtn.setButtonText (cap ("THEME"));
         keyboard.setColour (MidiKeyboardComponent::whiteNoteColourId, Colour (0xffeceff2));
         keyboard.setColour (MidiKeyboardComponent::blackNoteColourId, Colour (0xff15181c));
         keyboard.setColour (MidiKeyboardComponent::keySeparatorLineColourId, Colour (0xff6b7480));
         keyboard.setColour (MidiKeyboardComponent::mouseOverKeyOverlayColourId, col::cyan.withAlpha (0.25f));
         keyboard.setColour (MidiKeyboardComponent::keyDownOverlayColourId, col::cyan.withAlpha (0.7f));
         keyboard.setColour (MidiKeyboardComponent::shadowColourId, Colours::black.withAlpha (0.35f));
-        addAndMakeVisible (keyboard);
-
-        setSize (SawDeckEditor::baseW, SawDeckEditor::baseH);
+        repaint();
     }
+
+    ThemePanel theme;
 
     void tick()
     {
@@ -569,15 +670,15 @@ public:
         g.fillAll();
 
         // header
-        g.setColour (Colour (0xffc9d3df));
+        g.setColour (col::logo);
         g.setFont (uiFont (28.0f).withExtraKerningFactor (0.12f));
         g.drawText ("SAWDECK", Rectangle<int> (22, 6, 220, 32), Justification::centredLeft, false);
         g.setColour (col::orange);
         g.setFont (uiFont (10.5f).withExtraKerningFactor (0.2f));
-        g.drawText ("SUPERSAW SYNTHESIZER", Rectangle<int> (24, 36, 240, 14), Justification::centredLeft, false);
-        g.setColour (Colour (0xff6a83a6));
-        g.setFont (uiFont (17.0f).withExtraKerningFactor (0.12f));
-        g.drawText ("JP-8000 ALGORITHM", Rectangle<int> (752, 12, 234, 30), Justification::centredRight, false);
+        g.drawText (cap ("SUPERSAW SYNTHESIZER"), Rectangle<int> (24, 36, 240, 14), Justification::centredLeft, false);
+        g.setColour (col::tagline);
+        g.setFont (uiFont (13.5f).withExtraKerningFactor (0.12f));
+        g.drawText (cap ("JP-8000 ALGORITHM"), Rectangle<int> (812, 12, 174, 30), Justification::centredRight, false);
 
         for (auto& s : sections) drawSection (g, s.first, s.second);
 
@@ -585,9 +686,9 @@ public:
         g.setFont (uiFont (10.0f, false));
         g.setColour (col::dim);
         g.drawText ("7 saws = the original JP-8000 layout", Rectangle<int> (238, 226, 240, 14), Justification::centred, false);
-        g.drawText ("MODE", Rectangle<int> (658, 136, 60, 12), Justification::centredLeft, false);
-        g.drawText ("SLOPE (dB)", Rectangle<int> (658, 196, 80, 12), Justification::centredLeft, false);
-        g.drawText (String (lastMono ? "MONO / LEGATO" : "POLY") + "   |   running at " + (lastOs <= 0 ? String ("1x") : String (1 << lastOs) + "x"),
+        g.drawText (cap ("MODE"), Rectangle<int> (658, 136, 60, 12), Justification::centredLeft, false);
+        g.drawText (cap ("SLOPE") + " (dB)", Rectangle<int> (658, 196, 80, 12), Justification::centredLeft, false);
+        g.drawText (cap (lastMono ? "MONO / LEGATO" : "POLY") + "   |   running at " + (lastOs <= 0 ? String ("1x") : String (1 << lastOs) + "x"),
                     Rectangle<int> (624, 389, 258, 14), Justification::centred, false);
     }
 
@@ -599,6 +700,8 @@ public:
         nextBtn.setBounds (602, 14, 26, 26);
         saveBtn.setBounds (636, 14, 50, 26);
         loadBtn.setBounds (690, 14, 50, 26);
+        themeBtn.setBounds (748, 14, 58, 26);
+        theme.setTopLeftPosition (SawDeckEditor::baseW - theme.panelW - 12, 48);
 
         // supersaw
         display.setBounds (24, 90, 204, 158);
@@ -668,7 +771,7 @@ private:
     static void drawSection (Graphics& g, Rectangle<int> r, const String& title)
     {
         auto rf = r.toFloat();
-        g.setColour (Colours::black.withAlpha (0.25f));
+        g.setColour (Colours::black.withAlpha (col::simple() ? 0.0f : ith::palette().dark ? 0.25f : 0.12f));
         g.fillRoundedRectangle (rf.translated (0.0f, 2.0f), 5.0f);
         g.setColour (col::panel);
         g.fillRoundedRectangle (rf, 5.0f);
@@ -679,6 +782,17 @@ private:
         g.setColour (col::panelEdge);
         g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 5.0f, 1.0f);
 
+        if (col::simple())
+        {
+            // flat: the name on a strip, the accent colour under it
+            g.setColour (col::cyan.withAlpha (0.35f));
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (col::cyan.withAlpha (0.85f));
+            g.fillRect (band.getX(), band.getBottom(), band.getWidth(), 1.2f);
+            g.setFont (uiFont (12.5f));
+            g.drawText (cap (title), band.withTrimmedLeft (10.0f), Justification::centredLeft, false);
+            return;
+        }
         g.setFont (uiFont (11.5f).withExtraKerningFactor (0.1f));
         GlyphArrangement ga;
         ga.addLineOfText (g.getCurrentFont(), title, 0.0f, 0.0f);
@@ -784,7 +898,7 @@ private:
     ToggleButton randPhase, jpHpf, slopeBtn[3], typeBtn[3];
     std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment> randAtt, hpfAtt, slopeAtt;
 
-    TextButton prevBtn, nextBtn, saveBtn, loadBtn;
+    TextButton prevBtn, nextBtn, saveBtn, loadBtn, themeBtn;
     ComboBox presetBox;
     Array<File> userFiles;
     std::unique_ptr<FileChooser> chooser;
@@ -810,10 +924,23 @@ private:
 SawDeckEditor::SawDeckEditor (SawDeckProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
+    auto& l = ith::localSkin();
+    if (! l.used)
+    {
+        l.used = true;
+        ith::ownAccent() = Colour (0xffff9d4d);          // SawDeck's colour in the Simple skin
+        l.def = { "JP", 0.85f, 0xff63d2dc, 1, 0xfff2923f, 0, 0.35f };
+        l.file = ith::folder().getChildFile ("SawDeckTheme.json");
+    }
+    ith::ensureLoaded();
+    ith::poll();
+    col::apply();
+    lnf.refreshColours();
     setLookAndFeel (&lnf);
     content = std::make_unique<SawDeckContent> (p);
     addAndMakeVisible (*content);
     content->sendLookAndFeelChange();
+    content->theme.onChange = [this] { themeChanged(); };
 
     setResizable (true, true);
     setResizeLimits (600, 451, 2000, 1504);
@@ -830,6 +957,14 @@ SawDeckEditor::~SawDeckEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+}
+
+void SawDeckEditor::themeChanged()
+{
+    col::apply();
+    lnf.refreshColours();
+    sendLookAndFeelChange();
+    content->refreshTheme();
 }
 
 void SawDeckEditor::paint (Graphics& g) { g.fillAll (col::bodyDark); }
@@ -849,5 +984,7 @@ void SawDeckEditor::resized()
 
 void SawDeckEditor::timerCallback()
 {
-    if (content != nullptr) content->tick();
+    if (content == nullptr) return;
+    if (++pollTicks >= 30) { pollTicks = 0; if (! content->theme.isVisible() && ith::poll()) themeChanged(); }      // picked in another plugin
+    content->tick();
 }
